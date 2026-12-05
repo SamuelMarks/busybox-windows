@@ -147,10 +147,23 @@ def render_autoconf_header(
         "#define IF_NOT_NOMMU(...) __VA_ARGS__",
         "#endif",
         "",
+        "/* Large File Support: 64-bit uoff_t on Emscripten and _FILE_OFFSET_BITS=64 targets */",
+        "#if defined(__EMSCRIPTEN__) || (defined(_FILE_OFFSET_BITS) && _FILE_OFFSET_BITS == 64)",
+        "#define CONFIG_LFS 1",
+        "#define ENABLE_LFS 1",
+        "#define IF_LFS(...) __VA_ARGS__",
+        "#define IF_NOT_LFS(...)",
+        "#else",
+        "#define CONFIG_LFS 0",
+        "#define ENABLE_LFS 0",
+        "#define IF_LFS(...)",
+        "#define IF_NOT_LFS(...) __VA_ARGS__",
+        "#endif",
+        "",
     ]
 
     for sym in sorted(all_symbols):
-        if sym in SKIPPED_SYMBOLS or sym == "NOMMU":
+        if sym in SKIPPED_SYMBOLS or sym in ("NOMMU", "LFS"):
             continue
         if sym in string_defaults:
             str_val = string_defaults[sym]

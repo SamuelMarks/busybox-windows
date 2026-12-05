@@ -77,6 +77,12 @@ endif()
 
 # -----------------------------------------------------------------------------
 # auto-win-msvc Compatibility Layer Discovery
+#
+# _busybox_fetch_auto_win_msvc()
+#   Populates the auto-win-msvc POSIX/BSD/Linux polyfill library in an isolated
+#   function scope so subproject BUILD_SHARED_LIBS/BUILD_TESTING overrides do
+#   not leak into caller directory scope, preferring local ./auto-win-msvc or
+#   ../auto-win-msvc checkouts when present and propagating auto_win_msvc_SOURCE_DIR.
 # -----------------------------------------------------------------------------
 function(_busybox_fetch_auto_win_msvc)
     set(BUILD_SHARED_LIBS OFF)
@@ -450,10 +456,10 @@ set(BUSYBOX_CORE_SOURCES
 )
 
 # -----------------------------------------------------------------------------
-# Optional MSVC/Watcom Source Transformation (VLAs and C89 compatibility)
+# Optional Win32/MSVC/Watcom Source Transformation (VLAs and C89/Win32 macros)
 # -----------------------------------------------------------------------------
 set(_busybox_transformed_include_dirs)
-if(MSVC OR _busybox_is_dos)
+if(WIN32 OR MSVC OR _busybox_is_dos)
     foreach(_awm_candidate IN ITEMS
         "${auto_win_msvc_SOURCE_DIR}"
         "${auto-win-msvc_SOURCE_DIR}"
@@ -532,15 +538,24 @@ elseif(_busybox_is_dos)
     )
     target_link_options(busybox PRIVATE "OPT" "STACK=524288")
 else()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CYGWIN OR EMSCRIPTEN)
+        target_compile_options(busybox PRIVATE "SHELL:-include malloc.h")
+    endif()
     target_compile_options(busybox PRIVATE
         "-fno-strict-aliasing"
         "$<$<CONFIG:Release>:-Os>"
         "SHELL:-include auto-win-msvc-configure.h"
         "SHELL:-include autoconf.h"
     )
+    if(EMSCRIPTEN)
+        target_link_options(busybox PRIVATE "-sNODERAWFS=1")
+    endif()
 endif()
 
 target_compile_definitions(busybox PRIVATE _GNU_SOURCE=1)
+if(WIN32)
+    target_compile_definitions(busybox PRIVATE "BB_GLOBAL_CONST=")
+endif()
 if(_busybox_is_dos)
     target_compile_definitions(busybox PRIVATE
         _OW_STRNLEN_MACRO_DEFINED=1
@@ -653,6 +668,19 @@ endif()
 # Testing via CTest
 # -----------------------------------------------------------------------------
 if(PROJECT_IS_TOP_LEVEL)
+    find_program(MEMORYCHECK_COMMAND NAMES valgrind)
+    if(MEMORYCHECK_COMMAND)
+        set(MEMORYCHECK_COMMAND_OPTIONS "--leak-check=no --track-origins=yes -q --error-exitcode=42" CACHE STRING "Valgrind options for BusyBox CTest memcheck" FORCE)
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/CTestCustom.cmake"
+"set(CTEST_CUSTOM_MEMCHECK_IGNORE
+    test_busybox_false
+    test_suite_coreutils
+    test_suite_editors_and_find
+    test_suite_archival
+    test_suite_procps_and_shell
+    test_suite_networking
+)\n")
     include(CTest)
 endif()
 option(BUSYBOX_WINDOWS_BUILD_TESTING "Enable BusyBox functional CTest suite" ${PROJECT_IS_TOP_LEVEL})
@@ -719,8 +747,10 @@ if((NOT PROJECT_IS_TOP_LEVEL OR BUILD_TESTING) AND BUSYBOX_WINDOWS_BUILD_TESTING
         add_test(NAME test_busybox_dc COMMAND busybox dc -e "6 7 * p")
         set_tests_properties(test_busybox_dc PROPERTIES PASS_REGULAR_EXPRESSION "^42")
 
-        add_test(NAME test_busybox_pidof COMMAND busybox pidof busybox)
-        set_tests_properties(test_busybox_pidof PROPERTIES PASS_REGULAR_EXPRESSION "[0-9]+")
+        if(NOT EMSCRIPTEN)
+            add_test(NAME test_busybox_pidof COMMAND busybox pidof busybox)
+            set_tests_properties(test_busybox_pidof PROPERTIES PASS_REGULAR_EXPRESSION "[0-9]+")
+        endif()
 
         add_test(NAME test_busybox_df COMMAND busybox df .)
         set_tests_properties(test_busybox_df PROPERTIES PASS_REGULAR_EXPRESSION "Filesystem")
@@ -728,7 +758,7 @@ if((NOT PROJECT_IS_TOP_LEVEL OR BUILD_TESTING) AND BUSYBOX_WINDOWS_BUILD_TESTING
         add_test(NAME test_busybox_free COMMAND busybox free)
         set_tests_properties(test_busybox_free PROPERTIES PASS_REGULAR_EXPRESSION "Mem:")
 
-        if(NOT MSVC)
+        if(UNIX AND NOT CYGWIN AND NOT EMSCRIPTEN)
             # Isolated, self-contained functional applet suites (zero --help tests, zero source-tree mutations)
             add_test(
                 NAME test_suite_coreutils

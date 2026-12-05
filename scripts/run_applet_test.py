@@ -2838,7 +2838,12 @@ def run_editors_and_find_suite(busybox: Path, work: Path) -> None:
 
     # 1. Interactive motion, marks, registers, undo, search, replace, shift, join, scroll
     def _run_vi_piped(vi_args: list[str], chunks: tuple[bytes, ...]) -> None:
-        """Feed keystroke chunks to ``vi`` over a pipe, pausing briefly after standalone ESC."""
+        """Feed keystroke chunks to ``vi`` over a pipe, pausing briefly after standalone ESC.
+
+        Args:
+            vi_args: Command-line arguments starting with ``"vi"``.
+            chunks: Ordered sequence of raw byte keystroke chunks to write to stdin.
+        """
         r_fd, w_fd = os.pipe()
         proc = subprocess.Popen(
             _bb_cmd(busybox, vi_args),
@@ -6987,7 +6992,13 @@ def run_networking_suite(busybox: Path, work: Path) -> None:
         stdin_chunks: list[bytes],
         expect_ok: bool = True,
     ) -> None:
-        """Run an interactive telnet session with phased server and stdin writes."""
+        """Run an interactive telnet session with phased server and stdin writes.
+
+        Args:
+            server_chunks: Ordered telnet server byte frames to send upon connect.
+            stdin_chunks: Ordered client stdin byte frames to write after server frames.
+            expect_ok: Whether the ``telnet`` process is expected to exit with status 0.
+        """
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", 0))
@@ -7115,7 +7126,12 @@ def run_networking_suite(busybox: Path, work: Path) -> None:
         wget_scenarios.append(b"HTTP/1.1 302 Found\r\nLocation: /loop\r\n\r\n")
 
     def stall_conn(conn: socket.socket) -> None:
-        """Stall connection for 1.2s to trigger wget -T 1 alarm timeout."""
+        """Stall connection for 1.2s to trigger wget -T 1 alarm timeout.
+
+        Args:
+            conn: Accepted client socket to hold open during timeout verification.
+        """
+        _ = conn
         time.sleep(1.2)
 
     wget_scenarios.append(stall_conn)
@@ -7384,7 +7400,12 @@ def run_networking_suite(busybox: Path, work: Path) -> None:
         bad_ftp.listen(1)
 
         def serve_bad_pasv(srv: socket.socket = bad_ftp, reply: bytes = pasv_reply) -> None:
-            """Serve a synthetic PASV response to exercise parse_pasv_epsv branches."""
+            """Serve a synthetic PASV response to exercise parse_pasv_epsv branches.
+
+            Args:
+                srv: Bound listening TCP socket for the synthetic FTP server.
+                reply: Raw FTP PASV reply bytes to write upon receiving ``PASV``.
+            """
             try:
                 conn, _ = srv.accept()
                 with conn:

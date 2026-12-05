@@ -104,11 +104,12 @@ diff --git a/include/xatonum.h b/include/xatonum.h
 index 45ebbfc..26ad7d5 100644
 --- a/include/xatonum.h
 +++ b/include/xatonum.h
-@@ -84,7 +84,24 @@ narrow xato##N(const char *str) \
+@@ -84,16 +84,33 @@ narrow xato##N(const char *str) \
  
  /* If long == long long, then just map them one-to-one */
- #if ULONG_MAX == ULLONG_MAX
+-#if ULONG_MAX == ULLONG_MAX
 -DEFINE_EQUIV_STR_CONV(long, l, ll, ul, ull)
++#if 1
 +#define xstrtoul_range_sfx(str, l, u, sfx) ((unsigned long)xstrtoull_range_sfx((str), (l), (u), (sfx)))
 +#define xstrtoul_range(str, l, u) ((unsigned long)xstrtoull_range((str), (l), (u)))
 +#define xstrtoul_sfx(str, b, sfx) ((unsigned long)xstrtoull_sfx((str), (b), (sfx)))
@@ -130,6 +131,16 @@ index 45ebbfc..26ad7d5 100644
  #else
  /* Else provide extern defs */
  DECLARE_STR_CONV(long, l, ul)
+ #endif
+ 
+ /* Same for int -> [long] long */
+ #if UINT_MAX == ULLONG_MAX
+ DEFINE_EQUIV_STR_CONV(int, i, ll, u, ull)
+-#elif UINT_MAX == ULONG_MAX
++#elif 0
+ DEFINE_EQUIV_STR_CONV(int, i, l, u, ul)
+ #else
+ DECLARE_STR_CONV(int, i, u)
 @@ -128,12 +145,8 @@ unsigned long long bb_strtoull(const char *arg, char **endp, int base) FAST_FUNC
  long long bb_strtoll(const char *arg, char **endp, int base) FAST_FUNC;
  

@@ -74,6 +74,7 @@ def test_render_autoconf_header_branches() -> None:
         "NUM_NONZERO",
         "STR_OPT",
         "NOMMU",
+        "LFS",
         "BUSYBOX_EXEC_PATH",
         "0",
     }
@@ -90,6 +91,8 @@ def test_render_autoconf_header_branches() -> None:
 
     assert '#define CONFIG_BUSYBOX_EXEC_PATH "busybox.exe"' in header
     assert '#define CONFIG_BUSYBOX_EXEC_PATH "/proc/self/exe"' in header
+    assert "#define CONFIG_LFS 0" in header
+    assert "#define CONFIG_LFS 1" in header
 
     assert "#define CONFIG_CAT 1" in header
     assert "#define ENABLE_CAT 1" in header
