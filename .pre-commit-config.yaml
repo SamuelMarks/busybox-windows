@@ -79,15 +79,15 @@ repos:
         types: [python]
 
       - id: doc-coverage-shield
-        name: Add/update '% doc coverage' shield in README.md
-        entry: python3 -m scripts.update_coverage_shields --doc
+        name: Enforce 100% doc coverage & update shield in README.md
+        entry: python3 -m scripts.update_coverage_shields --doc --enforce-100
         language: system
         pass_filenames: false
         always_run: true
 
       - id: test-coverage-shield
-        name: Add/update '% test coverage' shield in README.md
-        entry: python3 -m scripts.update_coverage_shields --test
+        name: Enforce 100% function/line/branch test coverage & update shield in README.md
+        entry: python3 -m scripts.update_coverage_shields --test --enforce-100
         language: system
         pass_filenames: false
         always_run: true

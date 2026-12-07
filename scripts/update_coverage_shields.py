@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Update or add '% doc coverage' and '% test coverage' shields in README.md.
 
-This module computes Python docstring coverage (via ``interrogate``) and unit
-test line/branch coverage (via ``coverage`` / ``pytest``) and updates or inserts
-the corresponding shields.io badges in ``README.md``.
+This module computes and enforces 100% documentation coverage (module, file,
+class, function, and argument docstrings) and 100% unit test coverage (function,
+line, and branch coverage), and updates or inserts the corresponding shields.io
+badges in ``README.md``.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
+import json
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 DOC_BADGE_ALT = "Doc Coverage"
@@ -23,6 +27,188 @@ TEST_BADGE_LABEL = "test%20coverage"
 
 DOC_RESULT_RE = re.compile(r"actual:\s*([\d.]+)%", re.IGNORECASE)
 COV_TOTAL_RE = re.compile(r"^TOTAL\s+.*?\s([\d.]+)%\s*$", re.MULTILINE)
+
+REQUIRED_HEADER_COMMENT_FILES: tuple[str, ...] = (
+    "CMakeLists.txt",
+    "CPackConfig.cmake",
+    "CPackSourceConfig.cmake",
+    ".pre-commit-config.yaml",
+    ".github/workflows/ci.yml",
+    "release.bat",
+    "release_dos.bat",
+    "vagrant/dos/Vagrantfile",
+)
+
+
+def _has_file_header_doc(text: str) -> bool:
+    """Check whether a non-Python config or script file begins with a header comment.
+
+    Args:
+        text: Full UTF-8 text of the configuration or script file.
+
+    Returns:
+        ``True`` if the leading non-empty line is a documentation comment.
+    """
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.lower() == "@echo off":
+            continue
+        return stripped.startswith("#") or stripped.upper().startswith("REM ")
+    return False
+
+
+def find_undocumented_items(repo_root: Path) -> list[str]:
+    """Identify any undocumented modules, files, classes, functions, or arguments.
+
+    Checks all Python modules under ``scripts/`` and ``tests/`` for module,
+    class, function (including private, nested, magic, and async), and
+    Google-style ``Args:`` parameter documentation, plus file-header comments on
+    repository build, packaging, CI, and script files.
+
+    Args:
+        repo_root: Root directory of the repository.
+
+    Returns:
+        Sorted list of human-readable descriptions for any undocumented items.
+    """
+    missing: list[str] = []
+
+    for rel_file in REQUIRED_HEADER_COMMENT_FILES:
+        candidate = repo_root / rel_file
+        if candidate.is_file():
+            content = candidate.read_text(encoding="utf-8")
+            if not _has_file_header_doc(content):
+                missing.append(f"{rel_file}:1: missing file header documentation")
+
+    py_files: list[Path] = []
+    for folder in ("scripts", "tests"):
+        dir_path = repo_root / folder
+        if dir_path.is_dir():
+            py_files.extend(sorted(dir_path.rglob("*.py")))
+
+    for py_file in py_files:
+        rel = py_file.relative_to(repo_root).as_posix()
+        source = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=rel)
+        if not ast.get_docstring(tree):
+            missing.append(f"{rel}:1: missing module docstring")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                if not ast.get_docstring(node):
+                    missing.append(f"{rel}:{node.lineno}: missing class docstring ({node.name})")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                doc = ast.get_docstring(node)
+                if not doc:
+                    missing.append(f"{rel}:{node.lineno}: missing function docstring ({node.name})")
+                    continue
+                all_args = [
+                    arg.arg
+                    for arg in (node.args.posonlyargs + node.args.args + node.args.kwonlyargs)
+                ]
+                if node.args.vararg is not None:
+                    all_args.append(node.args.vararg.arg)
+                if node.args.kwarg is not None:
+                    all_args.append(node.args.kwarg.arg)
+                for arg_name in all_args:
+                    if arg_name in ("self", "cls"):
+                        continue
+                    pattern = rf"^\s*\**{re.escape(arg_name)}\s*(?:\([^)]*\))?:"
+                    if re.search(pattern, doc, re.MULTILINE) is None:
+                        missing.append(
+                            f"{rel}:{node.lineno}: missing argument docstring "
+                            f"({node.name}:{arg_name})"
+                        )
+
+    return sorted(missing)
+
+
+def _int_metric(summary: Mapping[str, object], key: str) -> int:
+    """Extract an integer metric from a coverage summary dictionary.
+
+    Args:
+        summary: Coverage summary mapping from ``coverage json``.
+        key: Metric key name (e.g. ``"missing_lines"`` or ``"missing_branches"``).
+
+    Returns:
+        Integer value of the requested metric, or ``0`` if absent.
+    """
+    val = summary.get(key, 0)
+    return val if isinstance(val, int) else 0
+
+
+def find_uncovered_test_items(cov_data: Mapping[str, object]) -> list[str]:
+    """Identify any files or functions with missing line or branch test coverage.
+
+    Args:
+        cov_data: Parsed JSON dictionary produced by ``coverage json``.
+
+    Returns:
+        Sorted list of human-readable descriptions for uncovered lines,
+        branches, or functions.
+    """
+    issues: list[str] = []
+    files_obj = cov_data.get("files")
+    if not isinstance(files_obj, Mapping):
+        return ["coverage JSON is missing 'files' mapping"]
+
+    for file_name, file_info in files_obj.items():
+        if not isinstance(file_name, str) or not isinstance(file_info, Mapping):
+            continue
+        summary = file_info.get("summary")
+        if isinstance(summary, Mapping):
+            miss_lines = _int_metric(summary, "missing_lines")
+            miss_branches = _int_metric(summary, "missing_branches")
+            if miss_lines > 0 or miss_branches > 0:
+                issues.append(
+                    f"{file_name}: missing_lines={miss_lines}, missing_branches={miss_branches}"
+                )
+        functions = file_info.get("functions")
+        if isinstance(functions, Mapping):
+            for fn_name, fn_info in functions.items():
+                if not isinstance(fn_name, str) or not fn_name or not isinstance(fn_info, Mapping):
+                    continue
+                fn_summary = fn_info.get("summary")
+                if isinstance(fn_summary, Mapping):
+                    fn_miss_lines = _int_metric(fn_summary, "missing_lines")
+                    fn_miss_branches = _int_metric(fn_summary, "missing_branches")
+                    if fn_miss_lines > 0 or fn_miss_branches > 0:
+                        issues.append(
+                            f"{file_name}:{fn_name}: missing_lines={fn_miss_lines}, "
+                            f"missing_branches={fn_miss_branches}"
+                        )
+
+    return sorted(issues)
+
+
+def verify_full_test_coverage(repo_root: Path) -> None:
+    """Verify 100% function, line, and branch test coverage via ``coverage json``.
+
+    Args:
+        repo_root: Root directory of the repository containing ``.coverage``.
+
+    Raises:
+        RuntimeError: If ``coverage json`` fails or any function, line, or
+            branch has less than 100% coverage.
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_json = Path(tmp_dir) / "coverage.json"
+        res = subprocess.run(
+            [sys.executable, "-m", "coverage", "json", "-q", "-o", str(out_json)],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0 or not out_json.is_file():
+            detail = f"{res.stdout}\n{res.stderr}".strip()
+            raise RuntimeError(f"Unable to generate coverage JSON report: {detail}")
+        loaded: object = json.loads(out_json.read_text(encoding="utf-8"))
+        if not isinstance(loaded, Mapping):
+            raise RuntimeError("Invalid top-level structure in coverage JSON report")
+        issues = find_uncovered_test_items(loaded)
+        if issues:
+            joined = "; ".join(issues)
+            raise RuntimeError(f"Incomplete function/line/branch test coverage: {joined}")
 
 
 def get_shield_color(percentage: float) -> str:
@@ -259,6 +445,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Root directory of the repository (defaults to parent of scripts/).",
     )
+    parser.add_argument(
+        "--enforce-100",
+        action="store_true",
+        help=(
+            "Fail with exit code 1 unless 100%% module/file/class/function/arg doc "
+            "and/or 100%% function/line/branch test coverage is achieved."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -292,12 +486,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if run_doc:
             doc_pct = compute_doc_coverage(repo_root)
+            if args.enforce_100:
+                undocumented = find_undocumented_items(repo_root)
+                if doc_pct < 100.0 or undocumented:
+                    details = "; ".join(undocumented) if undocumented else f"{doc_pct:.1f}%"
+                    print(
+                        f"Error computing coverage: Doc coverage below 100%: {details}",
+                        file=sys.stderr,
+                    )
+                    return 1
             content, changed = update_or_insert_shield(
                 content, DOC_BADGE_ALT, DOC_BADGE_LABEL, doc_pct
             )
             modified = modified or changed
         if run_test:
             test_pct = compute_test_coverage(repo_root)
+            if args.enforce_100:
+                if test_pct < 100.0:
+                    print(
+                        f"Error computing coverage: Test coverage below 100%: {test_pct:.1f}%",
+                        file=sys.stderr,
+                    )
+                    return 1
+                verify_full_test_coverage(repo_root)
             content, changed = update_or_insert_shield(
                 content, TEST_BADGE_ALT, TEST_BADGE_LABEL, test_pct
             )

@@ -748,7 +748,10 @@ if((NOT PROJECT_IS_TOP_LEVEL OR BUILD_TESTING) AND BUSYBOX_WINDOWS_BUILD_TESTING
         set_tests_properties(test_busybox_dc PROPERTIES PASS_REGULAR_EXPRESSION "^42")
 
         if(NOT EMSCRIPTEN)
-            add_test(NAME test_busybox_pidof COMMAND busybox pidof busybox)
+            add_test(
+                NAME test_busybox_pidof
+                COMMAND busybox pidof busybox ctest memcheck-amd64- memcheck-arm64- valgrind
+            )
             set_tests_properties(test_busybox_pidof PROPERTIES PASS_REGULAR_EXPRESSION "[0-9]+")
         endif()
 

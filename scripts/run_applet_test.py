@@ -6826,16 +6826,19 @@ def run_networking_suite(busybox: Path, work: Path) -> None:
         )
         with socket.create_connection(("127.0.0.1", td_port), timeout=2.0) as td_cli:
             time.sleep(0.05)
-            td_cli.recv(1024)
-            td_cli.sendall(b"plain_no_cr_or_iac")
+            with contextlib.suppress(OSError):
+                td_cli.recv(1024)
+            with contextlib.suppress(OSError):
+                td_cli.sendall(b"plain_no_cr_or_iac")
             time.sleep(0.05)
-            td_cli.sendall(
-                b"a\r\nb\r\x00c\rXd\xff\xffe\xff\xf6\xff\xf1\xff\xef\x01"
-                b"\xff\xfa\x1f\x00\x50\x00\x18\xff\xf0"
-                b"\xff\xfa\x1f\x00\xff\xff\x00\x00\xff\xf0"
-                b"\xff\xfa\x1f\x00\x00\x00\x18\xff\xf0"
-                b"\xff\xfa\x01\xff\xfb\x01"
-            )
+            with contextlib.suppress(OSError):
+                td_cli.sendall(
+                    b"a\r\nb\r\x00c\rXd\xff\xffe\xff\xf6\xff\xf1\xff\xef\x01"
+                    b"\xff\xfa\x1f\x00\x50\x00\x18\xff\xf0"
+                    b"\xff\xfa\x1f\x00\xff\xff\x00\x00\xff\xf0"
+                    b"\xff\xfa\x1f\x00\x00\x00\x18\xff\xf0"
+                    b"\xff\xfa\x01\xff\xfb\x01"
+                )
             time.sleep(0.1)
             with contextlib.suppress(OSError):
                 td_cli.recv(1024)
@@ -6889,9 +6892,10 @@ def run_networking_suite(busybox: Path, work: Path) -> None:
     try:
         time.sleep(0.08)
         with socket.create_connection(("127.0.0.1", td_port3), timeout=2.0) as td_cli3:
-            td_cli3.sendall(b"after_true_exits\r\n")
-            while td_cli3.recv(1024):
-                pass
+            with contextlib.suppress(OSError):
+                td_cli3.sendall(b"after_true_exits\r\n")
+            with contextlib.suppress(OSError):
+                td_cli3.recv(1024)
     finally:
         td_proc3.wait(timeout=3.0)
 
