@@ -1,1 +1,1 @@
-"""Python build, code generation, patch management, and test harness scripts."""
+"""Python build, out-of-tree header code generation, and test harness scripts."""

@@ -1,10 +1,11 @@
 # =============================================================================
 # CMakeLists.txt - BusyBox Windows & Cross-Platform Build Configuration
 #
-# Orchestrates declarative patching of upstream BusyBox sources, build-time
-# header generation (autoconf.h, applet_tables.h, applets.h, usage_compressed.h,
-# common_bufsiz.h, bbconfigopts.h), auto-win-msvc POSIX/Linux polyfill linking,
-# and comprehensive CTest functional test suites for all enabled applets.
+# Orchestrates out-of-tree AST/CST lowering of pristine upstream BusyBox sources
+# via cdd-c-transform, build-time header generation into generated/include
+# (autoconf.h, applet_tables.h, applets.h, usage.h, usage_compressed.h,
+# common_bufsiz.h, bbconfigopts.h, embedded_scripts.h), auto-win-msvc
+# POSIX/Linux/DOS polyfill linking, and CTest functional applet verification.
 #
 # Parameters / Cache Variables:
 #   BUSYBOX_SOURCE_DIR                    - Path to upstream BusyBox source tree
@@ -60,22 +61,6 @@ if(NOT EXISTS "${BUSYBOX_SOURCE_DIR}/include/busybox.h")
 endif()
 
 # -----------------------------------------------------------------------------
-# Declarative Patch Application against Upstream BusyBox
-# -----------------------------------------------------------------------------
-set(BUSYBOX_PATCH_STAMP "${CMAKE_CURRENT_BINARY_DIR}/busybox_patches.stamp")
-execute_process(
-    COMMAND "${Python3_EXECUTABLE}" -m scripts.apply_patches
-            "${BUSYBOX_SOURCE_DIR}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches"
-            "--stamp" "${BUSYBOX_PATCH_STAMP}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    RESULT_VARIABLE _patch_res
-)
-if(NOT _patch_res EQUAL 0)
-    message(FATAL_ERROR "Failed to apply BusyBox compatibility patches via scripts/apply_patches.py")
-endif()
-
-# -----------------------------------------------------------------------------
 # auto-win-msvc Compatibility Layer Discovery
 #
 # _busybox_fetch_auto_win_msvc()
@@ -95,6 +80,7 @@ function(_busybox_fetch_auto_win_msvc)
         set(_default_awm_dir "${CMAKE_CURRENT_SOURCE_DIR}/../auto-win-msvc")
     endif()
     if(DEFINED _default_awm_dir)
+        cmake_path(SET _default_awm_dir NORMALIZE "${_default_awm_dir}")
         if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_AUTO_WIN_MSVC)
             set(FETCHCONTENT_SOURCE_DIR_AUTO_WIN_MSVC "${_default_awm_dir}" CACHE PATH "Local auto-win-msvc")
         endif()
@@ -106,7 +92,7 @@ function(_busybox_fetch_auto_win_msvc)
     FetchContent_Declare(
         auto_win_msvc
         GIT_REPOSITORY https://github.com/SamuelMarks/auto-win-msvc.git
-        GIT_TAG        master
+        GIT_TAG        7c663269c7d511fc4a0f3e33bd6a20d6fde66a55
     )
     FetchContent_MakeAvailable(auto_win_msvc)
     set(auto_win_msvc_SOURCE_DIR "${auto_win_msvc_SOURCE_DIR}" PARENT_SCOPE)
@@ -117,9 +103,9 @@ if(NOT TARGET auto-win-msvc)
 endif()
 
 # -----------------------------------------------------------------------------
-# Generated Headers in CMAKE_CURRENT_BINARY_DIR/include
+# Out-of-Tree Generated Headers in CMAKE_CURRENT_BINARY_DIR/generated/include
 # -----------------------------------------------------------------------------
-set(BUSYBOX_GEN_INC "${CMAKE_CURRENT_BINARY_DIR}/include")
+set(BUSYBOX_GEN_INC "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
 file(MAKE_DIRECTORY "${BUSYBOX_GEN_INC}")
 
 set(BUSYBOX_GENERATED_HEADERS
@@ -127,9 +113,11 @@ set(BUSYBOX_GENERATED_HEADERS
     "${BUSYBOX_GEN_INC}/NUM_APPLETS.h"
     "${BUSYBOX_GEN_INC}/applets.h"
     "${BUSYBOX_GEN_INC}/applet_tables.h"
+    "${BUSYBOX_GEN_INC}/usage.h"
     "${BUSYBOX_GEN_INC}/usage_compressed.h"
     "${BUSYBOX_GEN_INC}/common_bufsiz.h"
     "${BUSYBOX_GEN_INC}/bbconfigopts.h"
+    "${BUSYBOX_GEN_INC}/embedded_scripts.h"
 )
 
 # Run generators at configure time so headers exist immediately for dependency scanning
@@ -163,6 +151,7 @@ add_custom_command(
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_autoconf.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/applets_manifest.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/errors.py"
     COMMENT "Generating BusyBox autoconf.h"
     VERBATIM
 )
@@ -171,14 +160,17 @@ add_custom_command(
     OUTPUT "${BUSYBOX_GEN_INC}/NUM_APPLETS.h"
            "${BUSYBOX_GEN_INC}/applets.h"
            "${BUSYBOX_GEN_INC}/applet_tables.h"
+           "${BUSYBOX_GEN_INC}/usage.h"
            "${BUSYBOX_GEN_INC}/usage_compressed.h"
            "${BUSYBOX_GEN_INC}/common_bufsiz.h"
            "${BUSYBOX_GEN_INC}/bbconfigopts.h"
+           "${BUSYBOX_GEN_INC}/embedded_scripts.h"
     COMMAND "${Python3_EXECUTABLE}" -m scripts.generate_applet_tables
             "${BUSYBOX_GEN_INC}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_applet_tables.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/applets_manifest.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/errors.py"
     COMMENT "Generating BusyBox applet dispatch tables and usage headers"
     VERBATIM
 )
@@ -204,6 +196,7 @@ set(BUSYBOX_CORE_SOURCES
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/data_skip.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/decompress_bunzip2.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/decompress_gunzip.c"
+    "${BUSYBOX_SOURCE_DIR}/archival/libarchive/decompress_unlzma.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/decompress_unxz.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/filter_accept_all.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/filter_accept_list.c"
@@ -217,6 +210,7 @@ set(BUSYBOX_CORE_SOURCES
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/header_verbose_list.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/init_handle.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/lzo1x_1.c"
+    "${BUSYBOX_SOURCE_DIR}/archival/libarchive/lzo1x_1o.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/lzo1x_d.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/open_transformer.c"
     "${BUSYBOX_SOURCE_DIR}/archival/libarchive/seek_by_jump.c"
@@ -385,6 +379,7 @@ set(BUSYBOX_CORE_SOURCES
     "${BUSYBOX_SOURCE_DIR}/libbb/read_printf.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/recursive_action.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/remove_file.c"
+    "${BUSYBOX_SOURCE_DIR}/libbb/safe_gethostname.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/safe_poll.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/safe_strncpy.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/safe_write.c"
@@ -412,6 +407,7 @@ set(BUSYBOX_CORE_SOURCES
     "${BUSYBOX_SOURCE_DIR}/libbb/xreadlink.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/xrealloc_vector.c"
     "${BUSYBOX_SOURCE_DIR}/libbb/xregcomp.c"
+    "${BUSYBOX_SOURCE_DIR}/libpwdgrp/uidgid_get.c"
 
     # Miscutils
     "${BUSYBOX_SOURCE_DIR}/miscutils/bc.c"
@@ -456,48 +452,127 @@ set(BUSYBOX_CORE_SOURCES
 )
 
 # -----------------------------------------------------------------------------
-# Optional Win32/MSVC/Watcom Source Transformation (VLAs and C89/Win32 macros)
+# Out-of-Tree Source & Header Transformation via cdd-c-transform
+# (Host ISO C99, Windows/MSVC, and OpenWatcom v2 DOS)
 # -----------------------------------------------------------------------------
 set(_busybox_transformed_include_dirs)
-if(WIN32 OR MSVC OR _busybox_is_dos)
-    foreach(_awm_candidate IN ITEMS
-        "${auto_win_msvc_SOURCE_DIR}"
-        "${auto-win-msvc_SOURCE_DIR}"
-        "${FETCHCONTENT_SOURCE_DIR_AUTO_WIN_MSVC}"
-        "${FETCHCONTENT_SOURCE_DIR_AUTO-WIN-MSVC}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/auto-win-msvc"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../auto-win-msvc"
-    )
-        if(_awm_candidate AND EXISTS "${_awm_candidate}/cmake/AutoWinMsvcTransform.cmake")
-            include("${_awm_candidate}/cmake/AutoWinMsvcTransform.cmake")
-            break()
-        endif()
-    endforeach()
-
-    if(COMMAND auto_win_msvc_transform_sources)
-        get_property(_busybox_prev_dir_includes DIRECTORY PROPERTY INCLUDE_DIRECTORIES)
-        auto_win_msvc_transform_sources(
-            OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src_gen"
-            OUTPUT_VAR BUSYBOX_CORE_SOURCES
-            SOURCES ${BUSYBOX_CORE_SOURCES}
-        )
-        set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "${_busybox_prev_dir_includes}")
-        unset(_busybox_prev_dir_includes)
-        set(_busybox_transformed_include_dirs
-            "${CMAKE_CURRENT_BINARY_DIR}/src_gen/include"
-            "${CMAKE_CURRENT_BINARY_DIR}/src_gen"
-        )
+foreach(_awm_candidate IN ITEMS
+    "${auto_win_msvc_SOURCE_DIR}"
+    "${auto-win-msvc_SOURCE_DIR}"
+    "${FETCHCONTENT_SOURCE_DIR_AUTO_WIN_MSVC}"
+    "${FETCHCONTENT_SOURCE_DIR_AUTO-WIN-MSVC}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/auto-win-msvc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../auto-win-msvc"
+)
+    if(_awm_candidate AND EXISTS "${_awm_candidate}/cmake/AutoWinMsvcTransform.cmake")
+        include("${_awm_candidate}/cmake/AutoWinMsvcTransform.cmake")
+        break()
     endif()
+endforeach()
+
+if(NOT COMMAND auto_win_msvc_transform_sources)
+    message(FATAL_ERROR "AutoWinMsvcTransform.cmake (auto_win_msvc_transform_sources) not found in auto-win-msvc")
 endif()
+
+get_property(_busybox_prev_dir_includes DIRECTORY PROPERTY INCLUDE_DIRECTORIES)
+auto_win_msvc_transform_sources(
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src_gen"
+    OUTPUT_VAR BUSYBOX_CORE_SOURCES
+    SOURCE_ROOT "${BUSYBOX_SOURCE_DIR}"
+    TRANSFORM_HEADERS
+    INCLUDE_DIRS
+        "${BUSYBOX_GEN_INC}"
+        "${BUSYBOX_SOURCE_DIR}/include"
+        "${BUSYBOX_SOURCE_DIR}/libbb"
+        "${BUSYBOX_SOURCE_DIR}/libbb/yescrypt"
+        "${BUSYBOX_SOURCE_DIR}/shell"
+        "${BUSYBOX_SOURCE_DIR}/archival"
+        "${BUSYBOX_SOURCE_DIR}/archival/libarchive"
+        "${BUSYBOX_SOURCE_DIR}/archival/libarchive/bz"
+        "${BUSYBOX_SOURCE_DIR}/archival/libarchive/unxz"
+        "${BUSYBOX_SOURCE_DIR}/coreutils/libcoreutils"
+        "${BUSYBOX_SOURCE_DIR}/networking"
+        "${BUSYBOX_SOURCE_DIR}/networking/libiproute"
+        "${BUSYBOX_SOURCE_DIR}/networking/udhcp"
+        "${BUSYBOX_SOURCE_DIR}/util-linux"
+        "${BUSYBOX_SOURCE_DIR}/util-linux/volume_id"
+    SOURCES ${BUSYBOX_CORE_SOURCES}
+)
+set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "${_busybox_prev_dir_includes}")
+unset(_busybox_prev_dir_includes)
+set(_busybox_transformed_include_dirs
+    "${CMAKE_CURRENT_BINARY_DIR}/src_gen/include"
+    "${CMAKE_CURRENT_BINARY_DIR}/src_gen"
+)
+set_source_files_properties(
+    "${CMAKE_CURRENT_BINARY_DIR}/src_gen/shell/ash.c"
+    PROPERTIES COMPILE_DEFINITIONS "BB_FORCE_MMU=1"
+)
+set_source_files_properties(
+    "${CMAKE_CURRENT_BINARY_DIR}/src_gen/libbb/appletlib.c"
+    PROPERTIES COMPILE_DEFINITIONS "bb_basename=bb_awm_win_basename"
+)
 
 # -----------------------------------------------------------------------------
 # Target: busybox executable
 # -----------------------------------------------------------------------------
+set(_busybox_dce_stubs_c "${CMAKE_CURRENT_BINARY_DIR}/generated/bb_dce_stubs.c")
+file(WRITE "${_busybox_dce_stubs_c}"
+"/* Out-of-tree Win32/DOS argv[0] basename normalizer & /Od if(0) DCE stubs */\n"
+"#include \"libbb.h\"\n"
+"#include \"bb_archive.h\"\n"
+"const char * FAST_FUNC bb_awm_win_basename(const char *name) {\n"
+"    static char norm_buf[64];\n"
+"    const char *p = name;\n"
+"    const char *it;\n"
+"    size_t len = 0;\n"
+"    for (it = name; *it; ++it) {\n"
+"        if (*it == '/' || *it == '\\\\') {\n"
+"            p = it + 1;\n"
+"        }\n"
+"    }\n"
+"    if (p == name && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':') {\n"
+"        p += 2;\n"
+"    }\n"
+"    while (p[len] != '\\0') {\n"
+"        ++len;\n"
+"    }\n"
+"    if (len > 4 && p[len - 4] == '.' &&\n"
+"        (p[len - 3] == 'e' || p[len - 3] == 'E') &&\n"
+"        (p[len - 2] == 'x' || p[len - 2] == 'X') &&\n"
+"        (p[len - 1] == 'e' || p[len - 1] == 'E') &&\n"
+"        len - 4 < sizeof(norm_buf)) {\n"
+"        size_t i;\n"
+"        for (i = 0; i < len - 4; ++i) {\n"
+"            char c = p[i];\n"
+"            if (c >= 'A' && c <= 'Z') {\n"
+"                c = (char)(c - 'A' + 'a');\n"
+"            }\n"
+"            norm_buf[i] = c;\n"
+"        }\n"
+"        norm_buf[len - 4] = '\\0';\n"
+"        return norm_buf;\n"
+"    }\n"
+"    return p;\n"
+"}\n"
+"#if !ENABLE_FEATURE_SEAMLESS_Z\n"
+"IF_DESKTOP(long long) int FAST_FUNC unpack_Z_stream(transformer_state_t *xstate) {\n"
+"    (void)xstate;\n"
+"    return -1;\n"
+"}\n"
+"#endif\n"
+"#if !ENABLE_FEATURE_CLEAN_UP\n"
+"void FAST_FUNC reset_ino_dev_hashtable(void) {}\n"
+"void sed_free_and_close_stuff(void) {}\n"
+"#endif\n"
+)
+
 add_executable(busybox)
 add_executable(busybox-windows::busybox ALIAS busybox)
 
 target_sources(busybox PRIVATE
     ${BUSYBOX_CORE_SOURCES}
+    "${_busybox_dce_stubs_c}"
     ${BUSYBOX_GENERATED_HEADERS}
 )
 add_dependencies(busybox busybox_generated_headers)
@@ -516,6 +591,7 @@ target_include_directories(busybox PRIVATE
     "${BUSYBOX_GEN_INC}"
     ${_busybox_transformed_include_dirs}
     "${BUSYBOX_SOURCE_DIR}/include"
+    "${BUSYBOX_SOURCE_DIR}"
 )
 
 if(MSVC)
@@ -534,7 +610,6 @@ elseif(_busybox_is_dos)
         "-za99"
         "$<$<CONFIG:Debug>:-s;-os;-d0>"
         "-fi=auto-win-msvc-configure.h"
-        "-fi=autoconf.h"
     )
     target_link_options(busybox PRIVATE "OPT" "STACK=524288")
 else()
@@ -552,7 +627,10 @@ else()
     endif()
 endif()
 
-target_compile_definitions(busybox PRIVATE _GNU_SOURCE=1)
+target_compile_definitions(busybox PRIVATE
+    _GNU_SOURCE=1
+    AUTO_WIN_MSVC_INCLUDE_AUTOCONF_H=1
+)
 if(WIN32)
     target_compile_definitions(busybox PRIVATE "BB_GLOBAL_CONST=")
 endif()
@@ -680,6 +758,7 @@ if(PROJECT_IS_TOP_LEVEL)
     test_suite_archival
     test_suite_procps_and_shell
     test_suite_networking
+    test_upstream_immutability
 )\n")
     include(CTest)
 endif()
@@ -789,6 +868,49 @@ if((NOT PROJECT_IS_TOP_LEVEL OR BUILD_TESTING) AND BUSYBOX_WINDOWS_BUILD_TESTING
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_applet_test.py"
                         "$<TARGET_FILE:busybox>" --suite networking
             )
+            set_tests_properties(
+                test_suite_coreutils
+                test_suite_editors_and_find
+                test_suite_archival
+                test_suite_procps_and_shell
+                test_suite_networking
+                PROPERTIES
+                    FIXTURES_SETUP busybox_applet_execution
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            )
         endif()
+
+        set_tests_properties(
+            test_busybox_help
+            test_busybox_ash
+            test_busybox_hush
+            test_busybox_sh
+            test_busybox_echo
+            test_busybox_true
+            test_busybox_basename
+            test_busybox_dirname
+            test_busybox_printf
+            test_busybox_factor
+            test_busybox_awk
+            test_busybox_bc
+            test_busybox_dc
+            test_busybox_df
+            test_busybox_free
+            PROPERTIES FIXTURES_SETUP busybox_applet_execution
+        )
+
+        # Verify upstream BusyBox checkout remains 100% unmodified after configure, build, and tests
+        add_test(
+            NAME test_upstream_immutability
+            COMMAND "${Python3_EXECUTABLE}" -c
+                    "import subprocess, sys; r = subprocess.run(['git', '-C', sys.argv[1], 'status', '--porcelain'], capture_output=True, text=True, check=False); ok = (r.returncode == 0 and not r.stdout.strip()); sys.stderr.write(r.stdout + r.stderr) if not ok else None; sys.exit(0 if ok else 1)"
+                    "${BUSYBOX_SOURCE_DIR}"
+        )
+        set_tests_properties(
+            test_upstream_immutability
+            PROPERTIES
+                FIXTURES_CLEANUP busybox_applet_execution
+                COST -1000
+        )
     endif()
 endif()

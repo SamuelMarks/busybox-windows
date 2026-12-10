@@ -19,6 +19,8 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from scripts.errors import BusyBoxCoverageError, BusyBoxErrorCode
+
 DOC_BADGE_ALT = "Doc Coverage"
 TEST_BADGE_ALT = "Test Coverage"
 
@@ -187,8 +189,8 @@ def verify_full_test_coverage(repo_root: Path) -> None:
         repo_root: Root directory of the repository containing ``.coverage``.
 
     Raises:
-        RuntimeError: If ``coverage json`` fails or any function, line, or
-            branch has less than 100% coverage.
+        BusyBoxCoverageError: If ``coverage json`` fails or any function, line,
+            or branch has less than 100% coverage.
     """
     with tempfile.TemporaryDirectory() as tmp_dir:
         out_json = Path(tmp_dir) / "coverage.json"
@@ -201,14 +203,17 @@ def verify_full_test_coverage(repo_root: Path) -> None:
         )
         if res.returncode != 0 or not out_json.is_file():
             detail = f"{res.stdout}\n{res.stderr}".strip()
-            raise RuntimeError(f"Unable to generate coverage JSON report: {detail}")
+            raise BusyBoxCoverageError(f"Unable to generate coverage JSON report: {detail}")
         loaded: object = json.loads(out_json.read_text(encoding="utf-8"))
         if not isinstance(loaded, Mapping):
-            raise RuntimeError("Invalid top-level structure in coverage JSON report")
+            raise BusyBoxCoverageError("Invalid top-level structure in coverage JSON report")
         issues = find_uncovered_test_items(loaded)
         if issues:
             joined = "; ".join(issues)
-            raise RuntimeError(f"Incomplete function/line/branch test coverage: {joined}")
+            raise BusyBoxCoverageError(
+                f"Incomplete function/line/branch test coverage: {joined}",
+                code=BusyBoxErrorCode.COVERAGE_BELOW_THRESHOLD,
+            )
 
 
 def get_shield_color(percentage: float) -> str:
@@ -274,7 +279,7 @@ def compute_doc_coverage(repo_root: Path) -> float:
         Docstring coverage percentage between 0.0 and 100.0.
 
     Raises:
-        RuntimeError: If ``interrogate`` fails or its output cannot be parsed.
+        BusyBoxCoverageError: If ``interrogate`` fails or its output cannot be parsed.
     """
     nl = chr(10)
     result = subprocess.run(
@@ -295,7 +300,7 @@ def compute_doc_coverage(repo_root: Path) -> float:
     combined = f"{result.stdout}{nl}{result.stderr}"
     match = DOC_RESULT_RE.search(combined)
     if match is None:
-        raise RuntimeError(f"Unable to parse interrogate output: {combined.strip()}")
+        raise BusyBoxCoverageError(f"Unable to parse interrogate output: {combined.strip()}")
     return float(match.group(1))
 
 
@@ -312,7 +317,7 @@ def compute_test_coverage(repo_root: Path) -> float:
         Test coverage percentage between 0.0 and 100.0.
 
     Raises:
-        RuntimeError: If coverage calculation fails or output cannot be parsed.
+        BusyBoxCoverageError: If coverage calculation fails or output cannot be parsed.
     """
     nl = chr(10)
     cov_file = repo_root / ".coverage"
@@ -347,7 +352,7 @@ def compute_test_coverage(repo_root: Path) -> float:
     combined = f"{pytest_res.stdout}{nl}{pytest_res.stderr}"
     match = COV_TOTAL_RE.search(combined)
     if match is None:
-        raise RuntimeError(f"Unable to parse coverage output: {combined.strip()}")
+        raise BusyBoxCoverageError(f"Unable to parse coverage output: {combined.strip()}")
     return float(match.group(1))
 
 

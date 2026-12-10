@@ -14,12 +14,12 @@ This project's mission is to provide true native Windows binaries (`busybox.exe`
 
 ---
 
-## Architecture: `auto-win-msvc` + Declarative Patches
+## Architecture: `auto-win-msvc` + Out-of-Tree `cdd-c-transform` Lowering
 
-All POSIX system calls, process spawning, file descriptors, terminal handling, `/proc` enumeration, and signals are backed directly by the modular **[auto-win-msvc](https://github.com/SamuelMarks/auto-win-msvc)** compatibility layer.
+All POSIX system calls, process spawning, file descriptors, terminal handling, `/proc` enumeration, and signals are backed directly by the modular **[auto-win-msvc](https://github.com/SamuelMarks/auto-win-msvc)** compatibility layer and out-of-tree **[cdd-c](https://github.com/offscale/cdd-c)** AST/CST source transformation.
 
-By separating POSIX/Linux platform polyfills from the BusyBox build harness:
-- **Zero `.c`/`.h` Files in `busybox-windows`:** No `.h` or `.c` files are stored in `busybox-windows`. All general POSIX/Linux/BSD polyfills live in `auto-win-msvc`, and strictly BusyBox-internal MSVC adaptations live as declarative, DEP-3 documented unified diffs in `patches/` applied idempotently via `scripts/apply_patches.py`.
+By separating POSIX/Linux platform polyfills and automated C lowering from the BusyBox build harness:
+- **Zero `.c`/`.h` Files and Zero Upstream Mutations:** No `.h`, `.c`, or diff files are stored in `busybox-windows`, and the upstream `busybox` repository remains 100% pristine. All POSIX/Linux/BSD/DOS polyfills live in `auto-win-msvc`, generated configuration headers are emitted into `${CMAKE_CURRENT_BINARY_DIR}/generated/include`, and GNU/C99 constructs are lowered out-of-tree into `${CMAKE_CURRENT_BINARY_DIR}/src_gen` via `cdd-c-transform --with-auto-win-msvc`.
 - **Single-Source-of-Truth Applet Manifest:** `scripts/applets_manifest.py` declaratively defines all 135 enabled applets, their dispatch macros, Kconfig symbols, and required source files, driving both `scripts/generate_autoconf.py` and `scripts/generate_applet_tables.py` at build time.
 - **High Performance:** Lightweight, native Windows execution with fast startup and low overhead.
 - **100% Tested & Strongly Typed:** 100% Python line, branch, function, and docstring coverage (`pytest --cov --cov-branch --cov-fail-under=100`, `mypy --strict`, `interrogate --fail-under=100`) alongside functional CTest verification suites (`scripts/run_applet_test.py`) covering coreutils, archival, editors, findutils, procps, shells (`ash`, `hush`, `sh`), and loopback networking (`httpd`, `wget`, `nc`, `dnsd`, `nslookup`, `ftpget`, `ftpput`, `telnet`, `ping`).
@@ -112,7 +112,7 @@ cmake --build build_dos --config Release
 
 ### MS-DOS 1.25, 2.0, and 4.0 Vagrant Verification (`vagrant/dos/Vagrantfile`)
 
-A multi-machine Vagrant environment (`msdos-1.25`, `msdos-2.0`, `msdos-4.0`) in [`vagrant/dos/Vagrantfile`](vagrant/dos/Vagrantfile) automatically provisions OpenWatcom v2 on the host, cross-compiles `busybox.exe` for 32-bit DOS, patches `DOS32A.EXE` for legacy MS-DOS 1.25 and 2.0 compatibility, uploads `BUSYB32.EXE` over the `COM1` serial/telnet bridge (`SERGET.COM`), and executes the CTest functional verification suite inside live MS-DOS virtual machines:
+A multi-machine Vagrant environment (`msdos-1.25`, `msdos-2.0`, `msdos-4.0`) in [`vagrant/dos/Vagrantfile`](vagrant/dos/Vagrantfile) automatically provisions OpenWatcom v2 on the host, cross-compiles `busybox.exe` for 32-bit DOS, adapts `DOS32A.EXE` for legacy MS-DOS 1.25 and 2.0 compatibility, uploads `BUSYB32.EXE` over the `COM1` serial/telnet bridge (`SERGET.COM`), and executes the CTest functional verification suite inside live MS-DOS virtual machines:
 
 ```bash
 cd vagrant/dos
@@ -125,7 +125,7 @@ vagrant up msdos-1.25 --provider=qemu
 
 ## Quality & Coverage Gates
 
-All Python build, codegen, patch-management, and test-orchestration modules enforce 100% docstring, type, line, branch, and function coverage via `pre-commit`:
+All Python build, out-of-tree header codegen, and test-orchestration modules enforce 100% docstring, type, line, branch, and function coverage via `pre-commit`:
 
 ```bash
 pre-commit run --all-files

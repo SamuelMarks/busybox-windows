@@ -29,9 +29,3 @@ LICENSE* text eol=lf
 *.sln text eol=crlf
 *.vcxproj text eol=crlf
 *.vcxproj.filters text eol=crlf
-
-# Enforce LF for patch files. This is critically important because
-# `git apply` will often fail if patch files have CRLF line endings.
-# Stored patch files may legitimately contain whitespace in diff context.
-*.patch text eol=lf -whitespace
-*.diff text eol=lf -whitespace

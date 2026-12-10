@@ -55,7 +55,7 @@ def test_enabled_configs_and_defaults() -> None:
 
 
 def test_busybox_sources_unique_and_sorted(tmp_path: Path) -> None:
-    """Verify that ``BUSYBOX_SOURCES`` has zero duplicates and valid paths.
+    """Verify ``BUSYBOX_SOURCES`` has zero duplicates, valid paths, and no patch scripts.
 
     Args:
         tmp_path: Pytest temporary directory fixture.
@@ -65,4 +65,6 @@ def test_busybox_sources_unique_and_sorted(tmp_path: Path) -> None:
     for rel_src in BUSYBOX_SOURCES:
         assert rel_src.endswith(".c")
         assert not Path(rel_src).is_absolute()
+    repo_root = Path(__file__).resolve().parent.parent
+    assert not (repo_root / "patches").exists()
     assert not (tmp_path / "nonexistent_busybox").is_dir()

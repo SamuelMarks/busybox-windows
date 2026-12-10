@@ -43,7 +43,7 @@ def test_compute_applet_flag_bytes() -> None:
 
 
 def test_generate_headers_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Verify ``generate_headers`` and ``main`` CLI success and error paths.
+    """Verify out-of-tree ``generate_headers`` and ``main`` CLI success and error paths.
 
     Args:
         tmp_path: Pytest temporary directory fixture.
@@ -53,7 +53,7 @@ def test_generate_headers_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFix
     captured_out = capsys.readouterr().out
     assert "Usage:" in captured_out
 
-    out_dir = tmp_path / "gen_inc"
+    out_dir = tmp_path / "generated" / "include"
     rc = main([str(out_dir)])
     assert rc == 0
     captured_out = capsys.readouterr().out
@@ -63,11 +63,16 @@ def test_generate_headers_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFix
         "NUM_APPLETS.h",
         "applets.h",
         "applet_tables.h",
+        "usage.h",
         "usage_compressed.h",
         "common_bufsiz.h",
         "bbconfigopts.h",
+        "embedded_scripts.h",
     ):
         assert (out_dir / fname).is_file()
+
+    # Re-running with identical content exercises the unchanged _write_if_changed branch
+    assert generate_headers(out_dir) >= 135
 
     custom_specs = [
         AppletSpec(
@@ -80,6 +85,9 @@ def test_generate_headers_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFix
     applets_h = (out_dir / "applets.h").read_text(encoding="utf-8")
     assert "IF_TEST1(APPLET_ODDNAME([, test, BB_DIR_USR_BIN, BB_SUID_DROP))" in applets_h
     assert "IF_CAT(APPLET(cat, BB_DIR_BIN, BB_SUID_DROP))" in applets_h
+    usage_h = (out_dir / "usage.h").read_text(encoding="utf-8")
+    assert '#define cat_trivial_usage "FILE"' in usage_h
+    assert "APPLET_NO_[" not in (out_dir / "applet_tables.h").read_text(encoding="utf-8")
 
     old_argv = sys.argv
     sys.argv = ["generate_applet_tables.py"]

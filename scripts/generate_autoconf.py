@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """BusyBox Kconfig symbol scanner and ``autoconf.h`` header generator.
 
-Scans the BusyBox source tree in a single deterministic directory pass to
-collect all ``CONFIG_*``, ``ENABLE_*``, ``IF_*``, and ``IF_NOT_*`` symbols,
-then emits ``autoconf.h`` according to ``applets_manifest.py``.
+Scans the pristine BusyBox source tree in a single deterministic directory pass
+to collect all ``CONFIG_*``, ``ENABLE_*``, ``IF_*``, and ``IF_NOT_*`` symbols,
+then emits ``autoconf.h`` out-of-tree according to ``applets_manifest.py`` with
+cross-platform Windows/MSVC, OpenWatcom DOS, and BSD/macOS compatibility shims.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from scripts.applets_manifest import (
     NUMERIC_CONFIG_DEFAULTS,
     STRING_CONFIG_DEFAULTS,
 )
+from scripts.errors import BusyBoxErrorCode, BusyBoxNotFoundError
 
 SKIPPED_SYMBOLS: frozenset[str] = frozenset(
     {
@@ -29,6 +31,7 @@ SKIPPED_SYMBOLS: frozenset[str] = frozenset(
         "BASH_REDIR_OUTPUT",
         "BIG_ENDIAN",
         "BUSYBOX_EXEC_PATH",
+        "FEATURE_DEVPTS",
         "HAS_KEYWORDS",
         "HUSH_DOLLAR_OPS",
         "LITTLE_ENDIAN",
@@ -47,10 +50,13 @@ def scan_config_symbols(busybox_dir: Path) -> set[str]:
         Set of discovered Kconfig symbol names (without ``CONFIG_`` prefix).
 
     Raises:
-        FileNotFoundError: If ``busybox_dir`` does not exist.
+        BusyBoxNotFoundError: If ``busybox_dir`` does not exist.
     """
     if not busybox_dir.is_dir():
-        raise FileNotFoundError(f"BusyBox source directory not found: {busybox_dir}")
+        raise BusyBoxNotFoundError(
+            f"BusyBox source directory not found: {busybox_dir}",
+            code=BusyBoxErrorCode.SOURCE_NOT_FOUND,
+        )
 
     configs: set[str] = set()
     config_re = re.compile(r"\bCONFIG_([A-Za-z0-9_]+)\b")
@@ -131,10 +137,103 @@ def render_autoconf_header(
         "#endif",
         "#endif",
         "",
-        "/* Platform MMU / NOMMU selection: Windows and DOS use spawn/NOMMU, POSIX uses MMU */",
+        "/* Cross-platform ABI, alignment, and getopt/spawn compatibility shims */",
+        "#if !defined(__GNUC__) && !defined(__clang__)",
+        "#ifndef __attribute__",
+        "#define __attribute__(x)",
+        "#endif",
+        "#endif",
         (
             "#if defined(_WIN32) || defined(_MSC_VER)"
             " || defined(__DOS__) || defined(__MSDOS__) || defined(__WATCOMC__)"
+            " || defined(__clang__)"
+        ),
+        "#ifndef BB_GLOBAL_CONST",
+        "#define BB_GLOBAL_CONST",
+        "#endif",
+        "#endif",
+        (
+            "#if defined(_WIN32) || defined(_MSC_VER)"
+            " || defined(__DOS__) || defined(__MSDOS__) || defined(__WATCOMC__)"
+        ),
+        "#ifndef FAST_FUNC",
+        "#define FAST_FUNC",
+        "#endif",
+        "#define ALIGN1 __attribute__((aligned(1)))",
+        "#define ALIGN2 __attribute__((aligned(2)))",
+        "#define ALIGN4 __attribute__((aligned(4)))",
+        "#endif",
+        "#if defined(AUTO_WIN_MSVC_CONFIGURE_H)",
+        (
+            "#if defined(_WIN32) || defined(_MSC_VER)"
+            " || defined(__DOS__) || defined(__MSDOS__) || defined(__WATCOMC__)"
+        ),
+        "#include <stdio.h>",
+        "#include <stdlib.h>",
+        "#include <getopt.h>",
+        "#include <spawn.h>",
+        "#if defined(_WIN32) || defined(_MSC_VER)",
+        "#undef printf_s",
+        "#define printf_s bb_stat_printf_s",
+        "#endif",
+        "#if defined(RAND_MAX) && (RAND_MAX < 0x7fffffff)",
+        "static __inline int bb_awm_rand31(void) {",
+        "    return (int)((((unsigned int)(rand)() & 0x7fffU) << 16)",
+        "        ^ (((unsigned int)(rand)() & 0x7fffU) << 1)",
+        "        ^ ((unsigned int)(rand)() & 1U));",
+        "}",
+        "#undef RAND_MAX",
+        "#define RAND_MAX 0x7fffffff",
+        "#undef rand",
+        "#define rand bb_awm_rand31",
+        "#endif",
+        "static __inline int bb_awm_getopt(int argc, char * const argv[], const char *optstring) {",
+        "    static const struct option bb_awm_empty_longopts[1] = { { 0, 0, 0, 0 } };",
+        "    return getopt_long(argc, argv, optstring, bb_awm_empty_longopts, 0);",
+        "}",
+        "#undef getopt",
+        "#define getopt bb_awm_getopt",
+        "#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__)",
+        "#include <unistd.h>",
+        "#include <getopt.h>",
+        "static __inline__ int bb_bsd_getopt_long(",
+        "    int argc,",
+        "    char * const argv[],",
+        "    const char *optstring,",
+        "    const struct option *longopts,",
+        "    int *longindex",
+        ") {",
+        "    static const struct option bb_bsd_empty_longopts[1] = { { 0, 0, 0, 0 } };",
+        "    if (optind == 0) {",
+        "        optind = 1;",
+        "        optreset = 1;",
+        "    }",
+        "    return (getopt_long)(",
+        "        argc,",
+        "        argv,",
+        "        optstring,",
+        "        longopts ? longopts : bb_bsd_empty_longopts,",
+        "        longindex",
+        "    );",
+        "}",
+        (
+            "static __inline__ int bb_bsd_getopt("
+            "int argc, char * const argv[], const char *optstring) {"
+        ),
+        "    return bb_bsd_getopt_long(argc, argv, optstring, 0, 0);",
+        "}",
+        "#undef getopt",
+        "#define getopt bb_bsd_getopt",
+        "#undef getopt_long",
+        "#define getopt_long bb_bsd_getopt_long",
+        "#endif",
+        "#endif",
+        "#define GETOPT_RESET() (optind = 0)",
+        "",
+        "/* Platform MMU / NOMMU selection: Windows and DOS use spawn/NOMMU, POSIX uses MMU */",
+        (
+            "#if !defined(BB_FORCE_MMU) && (defined(_WIN32) || defined(_MSC_VER)"
+            " || defined(__DOS__) || defined(__MSDOS__) || defined(__WATCOMC__))"
         ),
         "#define CONFIG_NOMMU 1",
         "#define ENABLE_NOMMU 1",
@@ -145,6 +244,22 @@ def render_autoconf_header(
         "#define ENABLE_NOMMU 0",
         "#define IF_NOMMU(...)",
         "#define IF_NOT_NOMMU(...) __VA_ARGS__",
+        "#endif",
+        "",
+        "/* POSIX /dev/ptmx PTY allocation on POSIX hosts; disabled on Windows and DOS */",
+        (
+            "#if defined(_WIN32) || defined(_MSC_VER)"
+            " || defined(__DOS__) || defined(__MSDOS__) || defined(__WATCOMC__)"
+        ),
+        "#define CONFIG_FEATURE_DEVPTS 0",
+        "#define ENABLE_FEATURE_DEVPTS 0",
+        "#define IF_FEATURE_DEVPTS(...)",
+        "#define IF_NOT_FEATURE_DEVPTS(...) __VA_ARGS__",
+        "#else",
+        "#define CONFIG_FEATURE_DEVPTS 1",
+        "#define ENABLE_FEATURE_DEVPTS 1",
+        "#define IF_FEATURE_DEVPTS(...) __VA_ARGS__",
+        "#define IF_NOT_FEATURE_DEVPTS(...)",
         "#endif",
         "",
         "/* Large File Support: 64-bit uoff_t on Emscripten and _FILE_OFFSET_BITS=64 targets */",
@@ -235,8 +350,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     output_path = Path(args[1])
     try:
         count = generate_autoconf(busybox_dir, output_path)
-    except FileNotFoundError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+    except BusyBoxNotFoundError as exc:
+        print(f"Error [{exc.code.value}]: {exc}", file=sys.stderr)
         return 1
 
     print(f"Generated {output_path} with {count} configuration symbols.")

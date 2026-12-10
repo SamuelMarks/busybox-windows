@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "busybox-windows-tooling"
 version = "1.39.0"
-description = "Build, patch, header codegen, and test orchestration tooling for busybox-windows."
+description = "Build, out-of-tree header codegen, and test orchestration tooling for busybox-windows."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT OR Apache-2.0 OR CC0-1.0" }

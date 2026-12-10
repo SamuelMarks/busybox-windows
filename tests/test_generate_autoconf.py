@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.errors import BusyBoxErrorCode, BusyBoxNotFoundError
 from scripts.generate_autoconf import (
     generate_autoconf,
     main,
@@ -23,8 +24,9 @@ def test_scan_config_symbols_and_errors(tmp_path: Path) -> None:
         tmp_path: Pytest temporary directory fixture.
     """
     missing_dir = tmp_path / "does_not_exist"
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(BusyBoxNotFoundError) as exc_info:
         scan_config_symbols(missing_dir)
+    assert exc_info.value.code == BusyBoxErrorCode.SOURCE_NOT_FOUND
 
     nl = chr(10)
     src_root = tmp_path / "busybox_mock"
@@ -66,7 +68,7 @@ def test_scan_config_symbols_and_errors(tmp_path: Path) -> None:
 
 
 def test_render_autoconf_header_branches() -> None:
-    """Verify boolean, numeric (zero and non-zero), string, and skipped symbols."""
+    """Verify cross-platform shims and boolean, numeric, string, and skipped symbols."""
     discovered = {
         "CAT",
         "DISABLED_APP",
@@ -91,6 +93,23 @@ def test_render_autoconf_header_branches() -> None:
 
     assert '#define CONFIG_BUSYBOX_EXEC_PATH "busybox.exe"' in header
     assert '#define CONFIG_BUSYBOX_EXEC_PATH "/proc/self/exe"' in header
+    assert "#define BB_GLOBAL_CONST" in header
+    assert "#define FAST_FUNC" in header
+    assert "#define ALIGN1 __attribute__((aligned(1)))" in header
+    assert "#define ALIGN2 __attribute__((aligned(2)))" in header
+    assert "#define ALIGN4 __attribute__((aligned(4)))" in header
+    assert "#include <getopt.h>" in header
+    assert "#include <spawn.h>" in header
+    assert "#define GETOPT_RESET() (optind = 0)" in header
+    assert "bb_stat_printf_s" in header
+    assert "bb_awm_rand31" in header
+    assert "bb_awm_getopt" in header
+    assert "bb_bsd_getopt_long" in header
+    assert "!defined(BB_FORCE_MMU)" in header
+    assert "#define CONFIG_NOMMU 1" in header
+    assert "#define CONFIG_NOMMU 0" in header
+    assert "#define CONFIG_FEATURE_DEVPTS 0" in header
+    assert "#define CONFIG_FEATURE_DEVPTS 1" in header
     assert "#define CONFIG_LFS 0" in header
     assert "#define CONFIG_LFS 1" in header
 
@@ -121,7 +140,7 @@ def test_render_autoconf_header_branches() -> None:
 
 
 def test_generate_autoconf_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Verify ``generate_autoconf`` file writing and CLI ``main`` entry point.
+    """Verify ``generate_autoconf`` out-of-tree writing and CLI ``main`` entry point.
 
     Args:
         tmp_path: Pytest temporary directory fixture.
@@ -131,9 +150,9 @@ def test_generate_autoconf_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFi
     assert "Usage:" in capsys.readouterr().out
 
     missing_src = tmp_path / "missing_busybox"
-    out_file = tmp_path / "out" / "autoconf.h"
+    out_file = tmp_path / "generated" / "include" / "autoconf.h"
     assert main([str(missing_src), str(out_file)]) == 1
-    assert "Error:" in capsys.readouterr().err
+    assert "SOURCE_NOT_FOUND" in capsys.readouterr().err
 
     nl = chr(10)
     mock_bb = tmp_path / "mock_bb"
@@ -144,6 +163,7 @@ def test_generate_autoconf_and_cli_main(tmp_path: Path, capsys: pytest.CaptureFi
     assert main([str(mock_bb), str(out_file)]) == 0
     assert "Generated" in capsys.readouterr().out
     assert out_file.is_file()
+    assert not (mock_bb / "include").exists()
 
     count = generate_autoconf(mock_bb, out_file)
     assert count >= 1

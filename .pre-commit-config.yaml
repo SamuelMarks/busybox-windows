@@ -4,7 +4,8 @@
 # Enforces:
 #   - Line endings (LF for Unix/source files, CRLF for Windows .bat/.cmd/.ps1 files)
 #   - Trailing whitespace, EOF newline, YAML/TOML syntax, merge/case conflicts
-#   - Prohibition of any .c or .h files inside busybox-windows
+#   - Prohibition of any .c, .h, .patch, or .diff files inside busybox-windows
+#   - Prohibition of patch-application invocations (apply_patches, git apply, PATCH_COMMAND)
 #   - 100% Python docstring coverage (ruff D rules + interrogate)
 #   - Strict static typing (ruff ANN rules + mypy --strict)
 #   - 100% Python unit test line, branch, and function coverage (pytest --cov)
@@ -31,17 +32,29 @@ repos:
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: end-of-file-fixer
-        exclude: '(?i)(\.(cmd|bat|ps1|patch|diff)$)'
+        exclude: '(?i)(\.(cmd|bat|ps1)$)'
       - id: trailing-whitespace
-        exclude: '(?i)(\.(cmd|bat|ps1|patch|diff)$)'
+        exclude: '(?i)(\.(cmd|bat|ps1)$)'
 
   - repo: local
     hooks:
       - id: forbid-c-headers-and-sources
         name: Forbid .c and .h files in busybox-windows
         language: fail
-        entry: "Direct .c/.h files are forbidden in busybox-windows; use ../auto-win-msvc or patches/."
+        entry: "Direct .c/.h files are forbidden in busybox-windows; use ../auto-win-msvc or out-of-tree generated headers."
         files: '(?i)\.(c|h|h\.in)$'
+
+      - id: forbid-patch-and-diff-files
+        name: Forbid .patch and .diff files in busybox-windows
+        language: fail
+        entry: "Diff and .patch files are forbidden in busybox-windows; lower C constructs via cdd-c-transform."
+        files: '(?i)\.(patch|diff)$'
+
+      - id: forbid-patch-application-hooks
+        name: Forbid apply_patches, git apply, and PATCH_COMMAND
+        language: pygrep
+        entry: '(apply_patches|git[ \t]+apply|PATCH_COMMAND)'
+        exclude: '^(\.pre-commit-config\.yaml|TODO_PLAN\.md)$'
 
       - id: ruff-check
         name: Ruff Linter (D, DOC, ANN, B, E, F, I, UP, W)

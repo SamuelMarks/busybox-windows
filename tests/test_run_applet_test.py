@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from scripts.run_applet_test import (
+    _attach_controlling_tty,
     _query_udp_with_retry,
     _wait_tcp_ready,
     assert_ok,
@@ -71,6 +72,7 @@ def _find_compiled_busybox() -> Path:
     """
     repo_root = Path(__file__).resolve().parent.parent
     candidates = (
+        repo_root / "build_host" / "busybox",
         repo_root / "build_clang" / "busybox",
         repo_root / "build_gcc" / "busybox",
         repo_root / "build_test" / "busybox",
@@ -82,7 +84,7 @@ def _find_compiled_busybox() -> Path:
     )
     return _resolve_busybox_binary(
         candidates,
-        lambda: _build_busybox_in_dir(repo_root, repo_root / "build_clang", "busybox"),
+        lambda: _build_busybox_in_dir(repo_root, repo_root / "build_host", "busybox"),
     )
 
 
@@ -222,7 +224,20 @@ def _execute_all_suites_if_supported(
 
 
 def test_execute_all_suites_if_supported_branches() -> None:
-    """Verify ``_execute_all_suites_if_supported`` on both Windows and POSIX branches."""
+    """Verify ``_execute_all_suites_if_supported`` and ``_attach_controlling_tty``."""
+    calls: list[tuple[int, int, int]] = []
+    sigs: list[tuple[int, int]] = []
+    _attach_controlling_tty(
+        7,
+        lambda: None,
+        lambda fd, req, arg: calls.append((fd, req, arg)),
+        99,
+        lambda sig, hnd: sigs.append((sig, hnd)),
+        1,
+        1,
+    )
+    assert calls == [(7, 99, 0)]
+    assert sigs == [(1, 1)]
     assert _execute_all_suites_if_supported("win32", lambda: 1) == 0
     assert _execute_all_suites_if_supported("linux", lambda: 0) == 0
 

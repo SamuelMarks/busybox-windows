@@ -10,8 +10,8 @@ _CPack_Packages/
 *.msi
 *.zip
 
-# Forbidden C Sources and Headers in busybox-windows
-# (All C polyfills belong in ../auto-win-msvc; BusyBox changes belong in patches/)
+# Forbidden C Sources, Headers, and Diff Files in busybox-windows
+# (All C polyfills belong in ../auto-win-msvc; CST lowering runs out-of-tree via cdd-c-transform)
 *.c
 *.h
 *.h.in
